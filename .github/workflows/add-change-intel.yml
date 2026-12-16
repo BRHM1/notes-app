@@ -1,0 +1,83 @@
+# Onboarding button: Actions > "Add change-intel" > Run workflow.
+# Reads this repository's pipeline, drafts the agent's set-up and shows it. It changes nothing: GitHub does not let a
+# workflow edit workflow files, so the same set-up waits on the branch add-change-intel, and this run compares the two.
+name: Add change-intel
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  onboard:
+    name: Read the pipeline and write the set-up
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Get this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: client
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get the onboarding tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AhmedTamerMahmoud/change-intel
+          ref: 3da4e1969a2bae959e823d3ba5f7ec7ddd7bc2cf
+          path: tool
+          persist-credentials: false
+      - name: Read the pipeline and write the set-up
+        run: |
+          set -euo pipefail
+          python3 tool/change-intel/ci/client_init.py --repo client --workflow .github/workflows/security.yml \
+            --write --report "$RUNNER_TEMP/report.md"
+      - name: Show the result
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd client
+          git add -A
+          git diff --cached --stat
+          if git diff --cached --quiet origin/add-change-intel -- .change-intel .github/workflows/security.yml; then
+            same="✅ The branch \`add-change-intel\` holds exactly this set-up."
+          else
+            same="❌ The branch \`add-change-intel\` is different from this set-up: do not merge it."
+          fi
+          {
+            echo "# change-intel read your pipeline"
+            echo
+            echo "## What it found"
+            echo
+            grep '^|' "$RUNNER_TEMP/report.md"
+            echo
+            echo "## What it wrote"
+            echo
+            echo "| File | Lines added | Lines removed |"
+            echo "|---|---|---|"
+            git diff --cached --numstat | awk '{print "| `" $3 "` | " $1 " | " $2 " |"}'
+            echo
+            echo "The agent is one container, pinned to an exact version:"
+            echo
+            echo '```'
+            grep -m1 'CHANGE_INTEL_IMAGE: ' .github/workflows/security.yml | sed 's/^ *//'
+            echo '```'
+            echo
+            echo "<details><summary>The settings file (.change-intel/catalogue.toml)</summary>"
+            echo
+            echo '```toml'
+            cat .change-intel/catalogue.toml
+            echo '```'
+            echo
+            echo "</details>"
+            echo
+            echo "## Next step"
+            echo
+            echo "$same"
+            echo
+            echo "**[Review and merge it]($REPO_URL/compare/main...add-change-intel)**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$same" == ✅* ]]
